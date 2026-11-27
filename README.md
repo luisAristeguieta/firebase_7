@@ -1,169 +1,137 @@
-# 📦 Taller práctico N° 6: Sincronización en Tiempo Real con Firestore (`onSnapshot`)
+# 🚗 Taller Práctico N° 7: Consultas Compuestas e Índices
 
 ## 🎬 Video Entregable
 
-- **Ver video en Google Drive:** [Video Entregable — Sincronización en Tiempo Real](https://drive.google.com/file/d/1sXIDZN8-6BQh9pZaUGnKEjmTa9KS-pHy/view?usp=sharing)
+- **Ver video en Google Drive:** [Video Entregable — Consultas Compuestas e Índices](https://drive.google.com/file/d/1F6wstMK9Lfirp9Ki2nEl-wBIosA6eWGa/view?usp=sharing)
 - **Archivo con el enlace:** [`Entregable/video entregable.txt`](Entregable/video%20entregable.txt)
 
-> Actividad académica que evoluciona el CRUD (Create, Read, Update, Delete) en el sistema de inventario de productos implementando **sincronización en tiempo real** sobre **Cloud Firestore**, utilizando `onSnapshot` en lugar de la lectura puntual con `getDocs`, junto con las operaciones de escritura (`addDoc`), actualización (`updateDoc`) y eliminación (`deleteDoc`) en una aplicación React + TypeScript + Vite.
+> Actividad práctica enfocada en el diseño de **consultas compuestas** (`where` + `orderBy` sobre múltiples campos) en **Cloud Firestore** para la colección `vehiculos` (proyecto `vehiculos-b1b9d`), la generación de **índices compuestos** a partir de los enlaces de error de Firestore y la visualización interactiva en una aplicación **React + TypeScript + Vite**.
+
+---
 
 ## 🎯 Objetivo
 
-Implementar la escucha en tiempo real de la colección `productos` en Firestore manteniendo el flujo unidireccional de datos, el tipado estricto en TypeScript y la limpieza automática de suscripciones al desmontar el componente:
+1. Poblar la colección `vehiculos` en Cloud Firestore con al menos 20 documentos variados (`Sedan`, `SUV`, `Pickup`, `Hatchback`).
+2. Implementar y ejecutar 4 consultas compuestas en TypeScript (`scripts/consultasVehiculos.ts`).
+3. Capturar el error `"The query requires an index"`, crear los índices compuestos requeridos en Firebase Console y verificar la ejecución exitosa.
+4. Exponer una interfaz web interactiva en React + TypeScript para probar las consultas sobre Firestore.
 
-- **CREATE:** Capturar datos del formulario y persistirlos como documentos en Firestore con `addDoc`.
-- **READ (Tiempo Real):** Suscribirse a la colección `productos` al montar el componente con `onSnapshot` (`escucharProductos`), actualizando la UI automáticamente ante cualquier cambio y desuscribiéndose al desmontar (`unsubscribe`).
-- **UPDATE:** Precargar datos de un producto existente en el formulario y actualizar el documento en Firestore con `updateDoc`.
-- **DELETE:** Eliminar un documento específico mediante su `id` con `deleteDoc`, reflejándose automáticamente en la tabla gracias a `onSnapshot`.
+---
 
-## 📐 Diagrama de Flujo
+## 🗂️ Modelo de Datos en Firestore (`vehiculos`)
 
-```
-┌──────────────────────────────────────────────────────────────────────┐
-│                        FLUJO CREATE                                  │
-│                                                                      │
-│  ProductoForm ──► crearProducto() ──► addDoc() ──► Firestore 🔥      │
-│  (formulario)     (servicio)          (SDK)        (colección:       │
-│                                                     "productos")     │
-└──────────────────────────────────────────────────────────────────────┘
+Cada documento de la colección `vehiculos` sigue la interfaz [`Vehiculo`](src/types/vehiculo.ts):
 
-┌──────────────────────────────────────────────────────────────────────┐
-│                   FLUJO READ (TIEMPO REAL)                           │
-│                                                                      │
-│  Firestore 🔥  ──► onSnapshot() ──► escucharProductos()              │
-│  (colección:       (listener)       (retorna unsubscribe)            │
-│   "productos")                                                       │
-│        │                                                             │
-│        └──► ProductoLista (useEffect actualiza estado al instante)   │
-│             └──► cleanup: return () => unsubscribe()                 │
-└──────────────────────────────────────────────────────────────────────┘
+| Campo | Tipo | Descripción / Rango |
+|---|---|---|
+| `marca` | `string` | Marca del vehículo (ej. `Toyota`, `Honda`, `Hyundai`, `Kia`) |
+| `modelo` | `string` | Modelo del vehículo (ej. `Corolla`, `RAV4`, `Tucson`, `Hilux`) |
+| `precio` | `number` | Precio en USD (`15000` – `60000`) |
+| `stock` | `number` | Unidades disponibles (`0` – `20`, incluye `stock === 0`) |
+| `anio` | `number` | Año del modelo (`2020` – `2026`) |
+| `tipo` | `string` | `"Sedan"` \| `"SUV"` \| `"Pickup"` \| `"Hatchback"` |
 
-┌──────────────────────────────────────────────────────────────────────┐
-│                        FLUJO UPDATE                                  │
-│                                                                      │
-│  ProductoLista ──► [Editar] ──► ProductoForm ──► actualizarProducto() │
-│  (selección)       (callback)   (modo edición)   (servicio)          │
-│                                                                      │
-│  actualizarProducto() ──► doc() + updateDoc() ──► Firestore 🔥       │
-│  (servicio)                (SDK)                   (onSnapshot       │
-│                                                     notifica UI)     │
-└──────────────────────────────────────────────────────────────────────┘
+---
 
-┌──────────────────────────────────────────────────────────────────────┐
-│                        FLUJO DELETE                                  │
-│                                                                      │
-│  ProductoLista ──► [Eliminar] ──► handleEliminar()                   │
-│  (tabla UI)        (evento click)  (try / catch)                     │
-│                                                                      │
-│  eliminarProducto() ──► doc() + deleteDoc() ──► Firestore 🔥         │
-│  (servicio)               (SDK)                  (onSnapshot         │
-│                                                   actualiza tabla)   │
-└──────────────────────────────────────────────────────────────────────┘
-```
+## 🔍 Consultas Compuestas Implementadas
+
+1. **Consulta 1 (Disponibles por precio):**
+   - Filtros y orden: `where("stock", ">", 0)` + `orderBy("precio", "asc")`
+   - Índice compuesto: `precio (ASC)`, `stock (ASC)`
+2. **Consulta 2 (SUV disponibles por precio):**
+   - Filtros y orden: `where("tipo", "==", "SUV")` + `where("stock", ">", 0)` + `orderBy("precio", "asc")`
+   - Índice compuesto: `tipo (ASC)`, `precio (ASC)`, `stock (ASC)`
+3. **Consulta 3 (Rango de precio con stock):**
+   - Filtros y orden: `where("precio", ">=", 20000)` + `where("precio", "<=", 40000)` + `where("stock", ">", 0)` + `orderBy("precio", "asc")`
+   - Índice compuesto: comparte el índice de la Consulta 1 (`precio (ASC)`, `stock (ASC)`)
+4. **Consulta 4 — Reto (Sedán recientes disponibles):**
+   - Filtros y orden: `where("tipo", "==", "Sedan")` + `where("anio", ">=", 2023)` + `where("stock", ">", 0)` + `orderBy("anio", "desc")`
+   - Índice compuesto: `tipo (ASC)`, `anio (DESC)`, `stock (DESC)`
+
+---
 
 ## 📁 Estructura del Proyecto
 
-```
-taller6-firebase-sincronización/
+```text
+taller7-firebase-indice-consultas/
 ├── Entregable/
-│   └── video entregable.txt              # Enlace al video entregable en Google Drive
-├── public/
-│   └── image.png                         # Favicon personalizado
+│   ├── 20 Documentos Consola.PNG        # Evidencia de documentos en Firebase Console
+│   ├── consultasVehiculos.png           # Evidencia de ejecución de consultas compuestas
+│   ├── generarVehiculos.png             # Evidencia de carga inicial de vehículos
+│   ├── Indices.PNG                      # Evidencia de índices compuestos en estado Enabled
+│   └── video entregable.txt             # Enlace al video en Google Drive
+├── scripts/
+│   ├── generarVehiculos.ts              # Script seed (24 vehículos en Firestore)
+│   └── consultasVehiculos.ts            # Script de ejecución de las 4 consultas compuestas
 ├── src/
-│   ├── components/
-│   │   ├── ProductoForm.tsx              # Formulario dual CREATE / UPDATE
-│   │   ├── ProductoForm.css
-│   │   ├── ProductoLista.tsx             # Lista en tiempo real con onSnapshot y [Editar] / [Eliminar]
-│   │   └── ProductoLista.css
 │   ├── services/
-│   │   └── productoService.ts            # Lógica Firestore (addDoc / onSnapshot / updateDoc / deleteDoc)
-│   ├── firebase.ts                       # Inicialización de Firebase
-│   ├── App.tsx                           # Componente raíz y orquestación
+│   │   └── vehiculoService.ts           # Consultas compuestas consumidas desde la UI
+│   ├── types/
+│   │   └── vehiculo.ts                  # Modelo TypeScript (Vehiculo, VehiculoDoc)
+│   ├── firebase.ts                      # Configuración Firebase (vehiculos-b1b9d) y export db
+│   ├── App.tsx                          # Vista interactiva de vehículos y filtros
 │   ├── App.css
-│   ├── index.css                         # Tokens de diseño y reset global
-│   └── main.tsx                          # Entry point React
-├── index.html                            # HTML con Google Fonts y favicon
+│   ├── index.css                        # Tokens de diseño (DESIGN.md)
+│   └── main.tsx
+├── index.html
 ├── package.json
-├── tsconfig.json
-└── vite.config.ts
+└── tsconfig.json
 ```
+
+---
 
 ## 🛠️ Tecnologías
 
 | Tecnología | Versión | Rol |
-|------------|---------|-----|
-| React | 19.x | Librería de UI |
-| TypeScript | 6.x | Tipado estático |
-| Vite | 8.x | Bundler y dev server |
-| Firebase | 13.x | Backend (Cloud Firestore) |
+|---|---|---|
+| React | 19.x | Librería de interfaz web |
+| TypeScript | 6.x | Tipado estático en app y scripts |
+| Vite | 8.x | Bundler y servidor de desarrollo |
+| Firebase | 13.x | Cloud Firestore y consultas compuestas |
+| Node.js | 24.x | Ejecución directa de scripts `.ts` |
+
+---
 
 ## 🚀 Instalación y Ejecución
 
-### 1. Clonar el repositorio
-
-```bash
-git clone https://github.com/luisAristeguieta/firebase_6.git
-cd firebase_6
-```
-
-### 2. Instalar dependencias
+### 1. Instalar dependencias
 
 ```bash
 npm install
 ```
 
-### 3. Configurar variables de entorno
-
-Crea un archivo `.env` en la raíz del proyecto con las credenciales de tu proyecto Firebase:
-
-```env
-VITE_FIREBASE_API_KEY=tu-api-key
-VITE_FIREBASE_AUTH_DOMAIN=tu-proyecto.firebaseapp.com
-VITE_FIREBASE_PROJECT_ID=tu-proyecto-id
-VITE_FIREBASE_STORAGE_BUCKET=tu-proyecto.firebasestorage.app
-VITE_FIREBASE_MESSAGING_SENDER_ID=tu-sender-id
-VITE_FIREBASE_APP_ID=tu-app-id
-```
-
-> **Nota:** El archivo `src/firebase.ts` inicializa la conexión con Cloud Firestore.
-
-### 4. Ejecutar en modo desarrollo
+### 2. Poblar la colección `vehiculos` en Firestore
 
 ```bash
+node scripts/generarVehiculos.ts
+```
+
+### 3. Ejecutar las 4 consultas compuestas por consola
+
+```bash
+node scripts/consultasVehiculos.ts
+```
+
+### 4. Ejecutar la aplicación web en desarrollo y validar build
+
+```bash
+npx tsc -b
 npm run dev
-```
-
-La aplicación estará disponible en `http://localhost:5173`.
-
-### 5. Build de producción
-
-```bash
 npm run build
 ```
 
-## 🎥 Entregables
+---
 
-- **Video de demostración (Google Drive):** https://drive.google.com/file/d/1sXIDZN8-6BQh9pZaUGnKEjmTa9KS-pHy/view?usp=sharing
-- **Archivo de respaldo:** [`Entregable/video entregable.txt`](Entregable/video%20entregable.txt)
+## 📸 Capturas y Evidencias
 
-## 📋 Componentes Principales
+### Script de generación de datos (`scripts/generarVehiculos.ts`)
+![Generación de vehículos](Entregable/generarVehiculos.png)
 
-### `ProductoForm`
-Formulario interactivo con **modo dual**:
-- **Modo CREATE** (`productoSeleccionado === null`): campos listos para nuevo registro, botón "Guardar", ejecuta `crearProducto()`.
-- **Modo UPDATE** (`productoSeleccionado !== null`): precarga automática de datos, botón "Actualizar" y opción de "Cancelar", ejecuta `actualizarProducto()`.
+### Colección `vehiculos` en Firebase Console (20+ documentos)
+![Documentos en Firebase Console](Entregable/20%20Documentos%20Consola.PNG)
 
-### `ProductoLista`
-Lista interactiva sincronizada en tiempo real:
-- Al montarse (`useEffect`), se suscribe a Firestore con `escucharProductos()` y limpia la suscripción al desmontar (`return () => unsubscribe()`).
-- Muestra columnas **Producto** (con ID resumido), **Precio**, **Stock** y **Acciones**.
-- Contiene los botones **Editar** (activa edición en el formulario) y **Eliminar** (ejecuta `handleEliminar(id)`).
-- Cualquier cambio (`CREATE`, `UPDATE`, `DELETE` o edición directa desde Firebase Console) se refleja automáticamente en pantalla sin recargar la página.
+### Índices compuestos creados en Firebase Console (`Enabled`)
+![Índices compuestos en Firebase Console](Entregable/Indices.PNG)
 
-### `productoService.ts`
-Módulo de servicio que centraliza la interacción directa con Cloud Firestore:
-- `crearProducto(nombre, precio, stock)` → `addDoc()`
-- `escucharProductos(onProductos, onError?)` → `onSnapshot()` (retorna `Unsubscribe`)
-- `obtenerProductos()` → `getDocs()`
-- `actualizarProducto(id, datos)` → `doc()` + `updateDoc()`
-- `eliminarProducto(id)` → `doc()` + `deleteDoc()`
+### Ejecución de las 4 consultas compuestas (`scripts/consultasVehiculos.ts`)
+![Ejecución de consultas compuestas](Entregable/consultasVehiculos.png)
