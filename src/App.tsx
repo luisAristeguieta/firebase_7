@@ -1,16 +1,9 @@
-import { obtenerProductosDisponibles } from "./services/productoService";
-
 function App() {
-
   return (
-    <>
-      <button onClick={async () => {
-        const productosDeConsulta = await obtenerProductosDisponibles();
-        console.log(productosDeConsulta)
-      }}>
-        Consulta
-      </button>
-    </>
+    <main>
+      <h1>Taller 7 · Vehículos (Firestore)</h1>
+      <p>Base limpia lista para las fases de datos y consultas compuestas.</p>
+    </main>
   );
 }
 
